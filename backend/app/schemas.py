@@ -20,6 +20,7 @@ class ScenarioSummary(BaseModel):
     thumbnail: Optional[str] = None
     estimated_minutes: Optional[int] = None
     total_stages: int
+    assessment_mode: bool = False
     characters: list[Character]
     briefing: dict = Field(default_factory=dict)
 
@@ -55,10 +56,22 @@ class ActionScene(BaseModel):
     kind: Literal['action', 'outcome', 'partial'] = 'action'
 
 
+class SceneEvent(BaseModel):
+    message_index: int  # 이 장면 앞에 표시하는 누적 메시지 수
+    kind: Literal['stage', 'action', 'outcome', 'partial', 'cleared']
+    title: str
+    image: Optional[str] = None
+    description: str
+    caption: str
+    portrait: Optional[str] = None
+    integrated: bool = False
+
+
 class Turn(BaseModel):
     """한 턴의 결과: 새로 보여줄 메시지들 + 현재 상태."""
     session_id: str
     messages: list[Message]
+    message_offset: Optional[int] = None  # 새 메시지 앞에 이미 저장된 대화 수
     stage: int            # 현재 단계 번호 (1부터)
     stage_title: str
     situation: str = ""
@@ -70,6 +83,7 @@ class Turn(BaseModel):
     image: Optional[str] = None
     image_includes_speaker: bool = False
     action_scene: Optional[ActionScene] = None
+    scenes: list[SceneEvent] = Field(default_factory=list)
     status: Literal["playing", "cleared", "failed"]
     conditions: list[str] = Field(default_factory=list)
     attempts_left: int = 3
@@ -107,6 +121,7 @@ class CheckResult(BaseModel):
     criterion: str
     result: Literal["correct", "failed", "not_reached"]
     correct_action: str
+    correct_reason: str = ''
     comment: str
     user_actions: list[str] = Field(default_factory=list)
     attempts: int = 0
@@ -115,6 +130,8 @@ class CheckResult(BaseModel):
     reason_code: str = ''
     missing_actions: list[str] = Field(default_factory=list)
     action_reviews: list[dict] = Field(default_factory=list)
+    first_choice: str = ''
+    recovered: bool = False
 
 
 class Report(BaseModel):
@@ -134,3 +151,4 @@ class Report(BaseModel):
     feedback_source: Literal['ai', 'basic'] = 'basic'
     assessment_version: int = 1
     assessment_note: str = ''
+    termination_reason: str = ''

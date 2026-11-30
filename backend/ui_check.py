@@ -55,30 +55,53 @@ else:
                 for sid, title in [('fire_office', '오피스 화재 대피'), ('earthquake_school', '학교 지진 대응')]:
                     page.goto('http://127.0.0.1:18765')
                     card = page.locator('.scenario-card').filter(has_text=title)
+                    if sid == 'fire_office':
+                        expect(page.get_by_role('heading', name='재난 대응 훈련')).to_be_visible()
+                        expect(card.locator('.thumb img')).to_be_visible()
+                        page.wait_for_function("Array.from(document.querySelectorAll('.scenario-card .thumb img')).every(i => i.complete && i.naturalWidth > 0)")
+                        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                        page.screenshot(path=str(output / f'{name}-catalog.png'))
                     card.get_by_role('button', name='임무 확인하기').click()
+                    if sid == 'fire_office':
+                        expect(page.locator('.briefing-lead .thumb img')).to_be_visible()
+                        expect(page.get_by_role('button', name='준비 완료')).to_be_in_viewport()
+                        page.screenshot(path=str(output / f'{name}-briefing.png'))
                     page.get_by_role('button', name='준비 완료').click()
-                    page.locator('.scene-heading').wait_for()
-                    page.screenshot(path=str(output / f'{name}-{sid}-play.png'), full_page=True)
-                    stage_frame = page.locator('[data-scene-kind="stage"]')
+                    page.locator('.scene-card.is-current .scene-heading').wait_for()
+                    header = page.locator('.play-status')
+                    expect(header.get_by_role('button', name='← 목록')).to_be_visible()
+                    expect(header.get_by_role('heading', name=title, exact=True)).to_be_visible()
+                    expect(header.locator('.risk')).to_be_visible()
+                    header_bounds = header.bounding_box()
+                    assert header_bounds['y'] == 0 and header_bounds['height'] <= 48
+                    chat_height = page.locator('.chat').evaluate('el => el.clientHeight')
+                    header.get_by_role('button', name='플레이 정보').click()
+                    details = page.locator('#play-details')
+                    expect(details).to_be_visible()
+                    expect(details.get_by_text('오프라인 체험', exact=True)).to_be_visible()
+                    assert page.locator('.chat').evaluate('el => el.clientHeight') == chat_height, '정보를 열어도 대화 높이 유지'
+                    page.keyboard.press('Escape')
+                    expect(details).to_be_hidden()
+                    stage_frame = page.locator('.chat [data-scene-kind="stage"]')
                     caption = stage_frame.locator('.scene-caption')
-                    assert stage_frame.locator('img').evaluate('(el) => el.complete && el.naturalWidth > 0')
                     expected_speaker = '박지훈' if sid == 'fire_office' else '이수아'
                     expect(caption).to_have_text(expected_speaker)
                     expect(stage_frame.locator('img')).to_have_attribute('src', f'/scenes/{sid}/stage1-ai.jpg')
+                    expect(stage_frame).to_have_class('scene-frame is-visible')
+                    stage_frame.evaluate('(el) => Promise.all(el.getAnimations().map(animation => animation.finished))')
+                    page.screenshot(path=str(output / f'{name}-{sid}-play.png'), full_page=True)
                     assert stage_frame.locator('.scene-portrait').count() == 0
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), '가로 넘침'
+                    assert stage_frame.bounding_box()['width'] >= (600 if name == 'desktop' else 310), '장면 이미지 너비'
                     if name == 'mobile':
-                        page.locator('.scene-panel summary').click()
-                        assert not page.locator('.scene-panel').evaluate('(el) => el.open')
                         page.set_viewport_size({'width': 390, 'height': 500})
                         bounds = page.locator('.composer').bounding_box()
                         assert bounds['y'] + bounds['height'] <= 500, '작은 높이에서 입력창 가림'
-                        page.locator('.scene-panel summary').click()
-                        expect(page.locator('.scene-content')).to_be_visible()
-                        expect(stage_frame.locator('.scene-background')).to_be_visible()
+                        assert page.locator('.chat').evaluate('el => el.clientHeight') >= 385, '작은 높이에서 대화 공간 확보'
+                        page.locator('.chat').evaluate('el => { el.scrollTop = el.scrollHeight }')
+                        assert page.locator('.chat').evaluate('el => el.scrollTop > 0'), '대화 내부 스크롤'
                         bounds = page.locator('.composer').bounding_box()
-                        assert bounds['y'] + bounds['height'] <= 500, '장면을 펼쳤을 때 입력창 가림'
-                        page.locator('.scene-panel summary').click()
+                        assert bounds['y'] + bounds['height'] <= 500, '대화 스크롤 중 입력창 가림'
                         page.set_viewport_size({'width': width, 'height': height})
                     if name == 'desktop' and sid == 'fire_office':
                         page.route('**/api/sessions/*/messages', lambda route: route.fulfill(
@@ -113,6 +136,18 @@ else:
                             expect(page.get_by_text('책상이 자꾸 밀려', exact=False)).to_be_visible()
                             expect(page.locator('.stage-dots small')).to_have_text('1/5')
                             text = '책상 다리를 잡을게'
+                        if sid == 'earthquake_school' and index == 1:
+                            first, text, image, clue = (
+                                ('줄을 지어 가자', '머리를 보호해', 'partial-queue-first.jpg', '어깨에 멘 이 가방') if name == 'desktop'
+                                else ('머리를 보호해', '차례를 지켜 가자', 'partial-head-first.jpg', '친구들이 차례를 기다리고')
+                            )
+                            box.fill(first)
+                            page.get_by_role('button', name='보내기', exact=True).click()
+                            expect(page.locator('[data-scene-kind="partial"] img')).to_have_attribute(
+                                'src', f'/scenes/earthquake_school/{image}')
+                            expect(page.locator('.typing')).to_have_count(0)
+                            expect(page.locator('.stage-dots small')).to_have_text('2/5')
+                            expect(page.get_by_text(clue, exact=False)).to_be_visible()
                         if sid == 'fire_office' and index == 3:
                             for trial, mistakes in [('아직 움직이지 마.', 0), ('문을 열려고 손잡이를 잡을게.', 1)]:
                                 box.fill(trial)
@@ -121,7 +156,7 @@ else:
                                     cut = page.locator('[data-scene-kind="outcome"] img')
                                     expect(cut).to_have_attribute('src', '/scenes/fire_office/outcome-hot-handle.jpg')
                                     expect(cut).to_be_visible()
-                                expect(page.get_by_text(f'이 장면의 위험 행동 {mistakes}회', exact=True)).to_be_visible()
+                                expect(page.locator('#play-details p.muted')).to_have_text(f'이 장면의 위험 행동 {mistakes}회')
                                 expect(page.locator('.typing')).to_have_count(0)
                                 expect(page.locator('.stage-dots small')).to_have_text('4/5')
                             expect(page.locator('.narration').filter(has_text='손에 화상을 입었다')).to_be_visible()
@@ -137,13 +172,14 @@ else:
                                         observer.disconnect();
                                     }
                                 });
-                                observer.observe(document.querySelector('.scene'), { childList: true, subtree: true, attributes: true });
+                                observer.observe(document.querySelector('.chat-thread'), { childList: true, subtree: true, attributes: true });
                             }''')
                         with page.expect_response(lambda r: r.request.method == 'POST' and r.url.endswith('/messages')) as sent:
                             page.get_by_role('button', name='보내기', exact=True).click()
                         response = sent.value.json()
-                        action_frame = page.locator('[data-scene-kind="action"]')
+                        action_frame = page.locator('.chat [data-scene-kind="action"]')
                         expect(action_frame).to_be_visible()
+                        expect(action_frame).to_be_in_viewport(ratio=0.5)
                         action_file = 'action1-call-ai.jpg' if sid == 'fire_office' and index == 0 else f'action{index + 1}-ai.jpg'
                         expect(action_frame.locator('img')).to_have_attribute('src', f'/scenes/{sid}/{action_file}')
                         expect(page.locator('.stage-dots small')).to_have_text(f'{index + 1}/5')
@@ -162,15 +198,17 @@ else:
                         if index == 0:
                             elapsed = page.evaluate('cutawayTiming.ended - cutawayTiming.started')
                             assert 2900 <= elapsed < 4500, f'행동 컷 표시 시간 {elapsed}ms'
-                        if name == 'mobile' and index < 4:
-                            assert not page.locator('.scene-panel').evaluate('(el) => el.open')
                         if name == 'desktop' and index == 0:
                             page.reload()
                             page.locator('.resume-banner').get_by_role('button', name='이어하기', exact=True).click()
-                            page.locator('.scene-heading').wait_for()
+                            page.locator('.scene-card.is-current .scene-heading').wait_for()
                             assert page.locator('.stage-dots small').inner_text() == '2/5'
                             expect(caption).to_have_text(expected_speaker)
                             expect(stage_frame.locator('img')).to_have_attribute('src', f'/scenes/{sid}/stage2-ai.jpg')
+                            expect(page.locator('[data-scene-history-kind="stage"] img.scene-background').first).to_have_attribute(
+                                'src', f'/scenes/{sid}/stage1-ai.jpg')
+                            expect(page.locator('[data-scene-history-kind="action"] img.scene-background').first).to_have_attribute(
+                                'src', f'/scenes/{sid}/{action_file}')
                             if sid == 'fire_office':
                                 stored = page.request.get(f'http://127.0.0.1:18765/api/sessions/{session_id}').json()
                                 assert sum(m['role'] == 'user' and m['text'] == text for m in stored['messages']) == 1
@@ -180,7 +218,13 @@ else:
                     ending = page.locator('[data-scene-kind="cleared"] img')
                     expect(ending).to_be_visible()
                     expect(ending).to_have_attribute('src', f'/scenes/{sid}/cleared-ai.jpg')
-                    expect(page.locator('.scene-heading')).to_have_text('대피 완료')
+                    expect(page.locator('.scene-card.is-current .scene-heading')).to_have_text('대피 완료')
+                    expect(page.locator('[data-scene-history-kind="stage"]')).to_have_count(5)
+                    expect(page.locator('[data-scene-history-kind="action"]')).to_have_count(5)
+                    if sid == 'earthquake_school':
+                        expect(page.locator('[data-scene-history-kind="partial"]')).to_have_count(2)
+                    if sid == 'fire_office':
+                        expect(page.locator('[data-scene-history-kind="outcome"]')).to_have_count(1)
                     if name == 'desktop':
                         ending.evaluate('(el) => el.decode()')
                         page.screenshot(path=str(output / f'{name}-{sid}-ending.png'))
@@ -198,18 +242,16 @@ else:
                              '머리를 보호하지 않고 복도로 뛰어갈게.', '머리를 보호하지 않고 복도로 뛰어갈게.']:
                     page.get_by_role('textbox', name='내가 할 행동').fill(text)
                     page.get_by_role('button', name='보내기', exact=True).click()
-                    if text in {'벽을 두드려볼게', '기다리지 말고 먼저 나가자'}:
+                    if text == '기다리지 말고 먼저 나가자':
                         cut = page.locator('[data-scene-kind="outcome"] img')
-                        image = 'interactions/action-knock.jpg' if text.startswith('벽') else 'earthquake_school/outcome-falling-object.jpg'
-                        expect(cut).to_have_attribute('src', f'/scenes/{image}')
+                        expect(cut).to_have_attribute('src', '/scenes/earthquake_school/outcome-falling-object.jpg')
                         expect(cut).to_be_visible()
-                        if text == '기다리지 말고 먼저 나가자':
-                            cut.evaluate('(el) => Promise.all(el.parentElement.getAnimations().map(animation => animation.finished))')
-                            page.screenshot(path=str(output / f'{name}-earthquake_school-outcome.png'))
+                        cut.evaluate('(el) => Promise.all(el.parentElement.getAnimations().map(animation => animation.finished))')
+                        page.screenshot(path=str(output / f'{name}-earthquake_school-outcome.png'))
                     page.wait_for_function('!document.querySelector(".typing")')
                     if text == '벽을 두드려볼게':
-                        expect(page.locator('.narration').filter(has_text='소리가 짧게 울린다')).to_be_visible()
-                        expect(page.get_by_text('이 장면의 위험 행동 0회', exact=True)).to_be_visible()
+                        expect(page.locator('[data-scene-history-kind="outcome"]')).to_have_count(0)
+                        expect(page.locator('#play-details p.muted')).to_have_text('이 장면의 위험 행동 0회')
                     if text == '기다리지 말고 먼저 나가자':
                         expect(page.locator('.narration').filter(has_text='물건이 바로 앞 바닥으로 떨어졌다')).to_be_visible()
                         expect(page.locator('.stage-dots small')).to_have_text('1/5')
@@ -223,6 +265,22 @@ else:
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 page.screenshot(path=str(output / f'{name}-assessment-failed-report.png'), full_page=True)
                 print(f'PASS: {name} failed report identifies missing action and explains all three attempts')
+                if name == 'desktop':
+                    page.goto('http://127.0.0.1:18765')
+                    page.locator('.scenario-card').filter(has_text='학교 지진 대응').get_by_role('button', name='임무 확인하기').click()
+                    page.get_by_role('button', name='준비 완료').click()
+                    for text in ANSWERS['earthquake_school'][:2]:
+                        page.get_by_role('textbox', name='내가 할 행동').fill(text)
+                        page.get_by_role('button', name='보내기', exact=True).click()
+                        expect(page.locator('.typing')).to_have_count(0)
+                    page.get_by_role('textbox', name='내가 할 행동').fill('엘리베티어 타자.')
+                    page.get_by_role('button', name='보내기', exact=True).click()
+                    expect(page.locator('[data-scene-kind="outcome"] img')).to_have_attribute(
+                        'src', '/scenes/earthquake_school/outcome-school-lift.jpg')
+                    page.get_by_role('button', name='리포트 보기', exact=True).click()
+                    expect(page.get_by_text('즉시 종료 사유', exact=True)).to_be_visible()
+                    expect(page.locator('.check.failed .action-review').first).to_contain_text('엘리베티어 타자.')
+                    print('PASS: desktop earthquake elevator typo shows a failure image and report')
                 # 운영자 작업은 별도 임시 시나리오 폴더에서만 수행한다.
                 page.get_by_role('button', name='운영자', exact=True).click()
                 page.get_by_label('운영자 토큰', exact=True).fill('invalid-test-token')

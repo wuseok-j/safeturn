@@ -89,6 +89,9 @@ class ReliabilityTests(unittest.TestCase):
         self.assertEqual(harness.get_session(self.sid).turns_in_stage, 0)
 
     def test_quota_notice_preserves_state(self):
+        legacy = {**harness.SCENARIOS['fire_office'], 'assessment_mode': False}
+        with patch.dict(harness.SCENARIOS, {'fire_office': legacy}):
+            self.sid = self.client.post('/sessions', json={'scenario_id': 'fire_office'}).json()['session_id']
         with patch('app.ai.judge_action', return_value={'verdict': 'unclear', 'reply': '', 'reason': 'fallback', 'error_code': 'quota'}):
             response = self.send().json()
         self.assertIn('이용 요청', response['messages'][-1]['text'])

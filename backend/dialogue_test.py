@@ -11,6 +11,7 @@ from app import harness, dialogue
 class DialogueTests(unittest.TestCase):
     def setUp(self):
         self.s, _ = harness.create_session('earthquake_school')
+        self.s.scenario = {**self.s.scenario, 'assessment_mode': False}
         self.s.stage_index = 2
         self.st = harness.current_stage(self.s)
 

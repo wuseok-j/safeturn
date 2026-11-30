@@ -79,6 +79,7 @@ def _summary(sc: dict) -> dict:
         "id": sc["id"], "title": sc.get("title", ""), "category": sc.get("category", ""),
         "status": sc.get("status", "published"), "version": sc.get("version", ""),
         "updated_at": sc.get("updated_at"), "total_stages": len(sc.get("stages") or []),
+        "assessment_mode": sc.get("assessment_mode", False),
         "errors": len(result["errors"]), "warnings": len(result["warnings"]),
         "stats": _stats(sc["id"]),
     }

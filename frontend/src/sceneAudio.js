@@ -23,9 +23,13 @@ export function releaseSceneAudio(context) {
 export function playSoundscape(context, kind, risk = 0) {
   const nodes = [], sources = [];
   const now = context.currentTime;
+  const length = 3.6;
   const master = context.createGain();
+  const volume = .22 + Math.min(1, risk) * .06;
   master.gain.setValueAtTime(0, now);
-  master.gain.linearRampToValueAtTime(.22 + Math.min(1, risk) * .06, now + .3);
+  master.gain.linearRampToValueAtTime(volume, now + .3);
+  master.gain.setValueAtTime(volume, now + 2);
+  master.gain.linearRampToValueAtTime(0, now + length);
   master.connect(context.destination); nodes.push(master);
   function noise(frequency, volume, style = 'air', duration = 4, looping = true) {
     const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * duration), context.sampleRate);
@@ -43,8 +47,7 @@ export function playSoundscape(context, kind, risk = 0) {
     const filter = context.createBiquadFilter(); filter.type = frequency < 300 ? 'lowpass' : 'bandpass'; filter.frequency.value = frequency; filter.Q.value = .8;
     const gain = context.createGain(); gain.gain.value = volume;
     source.connect(filter).connect(gain).connect(master); source.start();
-    if (!looping) source.stop(now + duration);
-    nodes.push(source, filter, gain); sources.push(source);
+    nodes.push(source, filter, gain); sources.push([source, looping ? length : duration]);
   }
   function tone(frequency, volume, type = 'sine', duration = null, sweep = 0, modulation = 0) {
     const source = context.createOscillator(); source.type = type; source.frequency.value = frequency;
@@ -53,16 +56,15 @@ export function playSoundscape(context, kind, risk = 0) {
     if (sweep) {
       const lfo = context.createOscillator(); const depth = context.createGain();
       lfo.frequency.value = .65; depth.gain.value = sweep; lfo.connect(depth).connect(source.frequency); lfo.start();
-      nodes.push(lfo, depth); sources.push(lfo);
+      nodes.push(lfo, depth); sources.push([lfo, duration ?? length]);
     }
     if (modulation) {
       const lfo = context.createOscillator(); const depth = context.createGain();
       lfo.frequency.value = modulation; depth.gain.value = volume * .4; lfo.connect(depth).connect(gain.gain); lfo.start();
-      nodes.push(lfo, depth); sources.push(lfo);
+      nodes.push(lfo, depth); sources.push([lfo, duration ?? length]);
     }
     source.connect(gain).connect(master); source.start();
-    if (duration) source.stop(now + duration);
-    nodes.push(source, gain); sources.push(source);
+    nodes.push(source, gain); sources.push([source, duration ?? length]);
   }
   switch (kind) {
     case 'crackle': noise(1400, .2, 'crackle'); noise(450, .045); break;
@@ -82,11 +84,24 @@ export function playSoundscape(context, kind, risk = 0) {
     case 'hall': noise(380, .035); noise(240, .1, 'steps', 3.48); break;
     default: noise(250, .04);
   }
-  let stopped = false;
-  return () => {
-    if (stopped) return;
-    stopped = true;
-    for (const source of sources) { try { source.stop(); } catch { /* 이미 종료 */ } }
+  let remaining = sources.length;
+  let stopping = false;
+  function disconnect() {
     for (const node of nodes) node.disconnect();
+  }
+  for (const [source, duration] of sources) {
+    source.onended = () => { if (--remaining === 0) disconnect(); };
+    source.stop(now + Math.min(length, duration));
+  }
+  return () => {
+    const current = context.currentTime;
+    const end = Math.min(now + length, current + .18);
+    if (!remaining || stopping || end <= current || context.state === 'closed') return;
+    stopping = true;
+    master.gain.cancelAndHoldAtTime(current);
+    master.gain.linearRampToValueAtTime(0, end);
+    for (const [source, duration] of sources) {
+      if (now + Math.min(length, duration) > end) source.stop(end);
+    }
   };
 }

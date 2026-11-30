@@ -54,7 +54,6 @@ export default function AdminHome({ onEdit, onPreview }) {
     return (
       <main className="page admin">
         <section className="admin-login">
-          <div className="eyebrow">OPERATOR · 운영자</div>
           <h1>시나리오 관리</h1>
           <p className="muted">교사·안전 담당자가 재난 시나리오를 만들고 공개하는 화면입니다. 서버의 <code>.env</code> 에 설정한 운영자 토큰을 입력하세요.</p>
           <form onSubmit={login} className="admin-login-form">
@@ -71,10 +70,7 @@ export default function AdminHome({ onEdit, onPreview }) {
   return (
     <main className="page admin">
       <section className="admin-head">
-        <div>
-          <div className="eyebrow">OPERATOR · 운영자</div>
-          <h1>시나리오 관리</h1>
-        </div>
+        <h1>시나리오 관리</h1>
         <button className="ghost" onClick={() => { adminSession.clear(); setToken(""); setRows(null); }}>나가기</button>
       </section>
       {error && <div className="error-box">{error}</div>}

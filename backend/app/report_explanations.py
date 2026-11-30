@@ -12,6 +12,8 @@ def enrich(report):
         missing = [e['label'] for e in evidence if not e['met']]
         check['missing_actions'] = missing
         actions = [e for e in timeline if e['stage'] == check['stage']]
+        check['first_choice'] = actions[0]['action'] if actions else ''
+        check['recovered'] = check['result'] == 'correct' and any(e['verdict'] == 'wrong' for e in actions)
         risk_end = any(e['risk_after'] >= report['max_risk'] for e in actions)
         count = sum(e['met'] for e in evidence)
         if check['result'] == 'correct':
@@ -19,6 +21,8 @@ def enrich(report):
             code = 'completed'
         elif check['result'] == 'not_reached':
             reason, code = '이 단계에 도달하기 전에 플레이가 종료되어 평가하지 않았습니다.', 'not_reached'
+        elif report.get('termination_reason'):
+            reason, code = report['termination_reason'], 'immediate_failure'
         elif risk_end:
             reason, code = '위험도가 한도에 도달해 이 단계에서 플레이가 중단됐습니다.', 'risk_limit'
         else:

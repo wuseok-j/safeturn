@@ -85,7 +85,9 @@ class DbTests(unittest.TestCase):
         self.assertEqual(self.c.get("/sessions/nope123").status_code, 404)
 
     def test_ai_calls_are_logged_with_tokens(self):
-        sid = self.start()
+        legacy = {**harness.SCENARIOS['fire_office'], 'assessment_mode': False}
+        with patch.dict(harness.SCENARIOS, {'fire_office': legacy}):
+            sid = self.start()
         fake = {"verdict": "unclear", "intent": "question", "reply": "탕비실 옆!", "reason": "t",
                 "model": "gemini-test", "latency_ms": 1234,
                 "usage": {"promptTokenCount": 1700, "candidatesTokenCount": 80, "totalTokenCount": 1780}}

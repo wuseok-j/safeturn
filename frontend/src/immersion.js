@@ -31,10 +31,10 @@ export function useImmersion(scenario, turn) {
   const [effects, setEffects] = useState(() => { try { return localStorage.getItem('safeturn-effects') !== 'off'; } catch { return true; } });
   const [sound, setSound] = useState(soundPreferred);
   const [audioError, setAudioError] = useState('');
+  const [visualActive, setVisualActive] = useState(false);
   const [reduced, setReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const audio = useRef(null), stopSound = useRef(null);
   const ambience = atmosphereFor(scenario, turn);
-  const risk = turn?.max_risk ? turn.risk / turn.max_risk : 0;
   useEffect(() => {
     const query = window.matchMedia('(prefers-reduced-motion: reduce)');
     const update = () => setReduced(query.matches);
@@ -42,16 +42,24 @@ export function useImmersion(scenario, turn) {
     return () => query.removeEventListener('change', update);
   }, []);
   useEffect(() => {
-    if (!sound || !ambience.sound) return;
+    if (!effects || turn?.status !== 'playing') {
+      setVisualActive(false);
+      return;
+    }
+    setVisualActive(true);
+    const timer = window.setTimeout(() => setVisualActive(false), 2100);
+    return () => window.clearTimeout(timer);
+  }, [effects, turn?.stage, turn?.status, turn?.risk]);
+  useEffect(() => {
+    if (!sound || !ambience.sound || document.hidden) return;
     try { audio.current = prepareSceneAudio(); }
     catch { setAudioError('환경음을 켜지 못했습니다. 환경음 버튼을 다시 눌러 주세요.'); return; }
     if (!audio.current) { setAudioError('이 브라우저에서는 환경음을 지원하지 않습니다.'); return; }
-    const start = () => { stopSound.current?.(); stopSound.current = playSoundscape(audio.current, ambience.sound, risk); };
-    if (!document.hidden) start();
-    const onVisibility = () => { if (document.hidden) { stopSound.current?.(); stopSound.current = null; } else start(); };
+    stopSound.current = playSoundscape(audio.current, ambience.sound);
+    const onVisibility = () => { if (document.hidden) { stopSound.current?.(); stopSound.current = null; } };
     document.addEventListener('visibilitychange', onVisibility);
     return () => { stopSound.current?.(); stopSound.current = null; document.removeEventListener('visibilitychange', onVisibility); };
-  }, [sound, ambience.sound, turn?.stage, turn?.status, risk]);
+  }, [sound, ambience.sound, turn?.stage]);
   useEffect(() => {
     try { if (soundPreferred()) audio.current = prepareSceneAudio(); } catch { /* 클릭 재시도로 복구 */ }
     return () => { stopSound.current?.(); releaseSceneAudio(audio.current); };
@@ -68,5 +76,5 @@ export function useImmersion(scenario, turn) {
       saveSoundPreference(true); setAudioError(''); setSound(true);
     } catch { setAudioError('환경음을 켜지 못했습니다. 다시 눌러 주세요.'); }
   }
-  return { ambience, effects, sound, reduced, audioError, toggleEffects, toggleSound };
+  return { ambience, effects, visualActive, sound, reduced, audioError, toggleEffects, toggleSound };
 }

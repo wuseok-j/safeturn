@@ -15,11 +15,17 @@ Report에 `feedback_source: "ai" | "basic"`을 추가한다. checks[].comment는
 
 위험도와 단계별 위험 행동 횟수는 서버의 `danger_patterns` 또는 `if_wrong.events[].patterns`에 등록된 위험 행동이 확인될 때만 증가한다. 미등록 표현은 인식하지 못할 수 있다.
 
-Turn에 `situation: string`, `speaker: string`을 추가한다. 현재 선택 상태에 맞게 서버가 확정한 장면 설명과 발화자 이름이다. 시작·발언·이어하기 응답에 공통 포함된다. 왼쪽 장면 패널은 narrator 메시지를 추측해서 사용하지 않고 situation을 표시한다. 기존 필드는 유지한다.
+Turn의 `situation: string`과 `speaker: string`은 현재 선택 상태에 맞게 서버가 확정한 장면 설명과 발화자 이름이다. 시작·발언·이어하기 응답에 공통 포함된다.
 
 장면 이미지는 `/scenes/{Turn.image}`에서 읽는다. `image_includes_speaker`가 참이면 장면 파일에 인물이 포함되어 있다. 인물이 포함되지 않은 장면이나 장면 파일 로드에 실패했을 때는 선택적 `speaker_image`를 이용할 수 있다. 대피한 세션에는 시나리오의 `cleared_image`를 현재 이미지로 내려준다.
 
-정확한 행동이 확인되어 다음 단계나 대피 결말에 도달한 발언 응답에는 `action_scene: { image, description, message_count }`가 포함될 수 있다. 경로는 `/scenes/` 기준이고 설명은 해당 컷의 대체 텍스트다. 클라이언트는 행동 컷을 3초 동안 보여주며 `messages` 앞에서 `message_count`개만 먼저 표시한다. 이어서 행동 결과와 다음 단계의 새 대화 또는 결말을 화면에 표시한다. 시작과 이어하기는 현재 장면을 곧바로 표시한다.
+발언 응답의 `action_scene: { image, description, message_count, kind }`는 행동 컷의 표시 순서를 정한다. 컷이 표시되는 동안 응답의 `messages` 중 처음 `message_count`개를 보여주고, 이후 나머지 대화를 이어 붙인다.
+
+`scenes`는 단계 시작, 행동, 결과, 중간 행동, 대피 완료 이미지를 대화 순서대로 기록한다. 각 항목의 `message_index`는 해당 이미지 앞에 오는 누적 메시지 수다. 시작과 발언 응답에는 새 장면이, 이어하기 응답에는 저장된 장면 전체가 들어 있다. 발언 응답의 `message_offset`은 이번 응답의 새 메시지 앞에 저장된 메시지 수로, 브라우저가 이전 메시지와 장면 기록을 맞추는 데 사용한다.
+
+시나리오 요약의 `assessment_mode`가 참이면 서버가 등록된 행동과 결과를 판정하고 단계 대사를 보낸다. 질문만 들어오면 행동을 입력하도록 안내한다. 질문과 행동을 함께 입력하면 행동 문장을 검사한다. 진전이 없는 발언의 `scenes`는 빈 목록이다.
+
+종료 리포트는 `checks[].first_choice`에 처음 기록된 선택을, `checks[].recovered`에 위험 행동 이후 해당 단계의 행동을 다시 갖췄는지를 제공한다. 적절한 행동과 이유는 `correct_action`, `correct_reason`에 있으며, 즉시 실패한 경우 `termination_reason`에 실제 종료 원인이 들어 있다.
 
 기본 주소: `http://localhost:8000`
 서버 실행 후 `http://localhost:8000/docs` 에서 직접 눌러 볼 수 있다.
