@@ -194,6 +194,8 @@ def check(sc: dict) -> dict:
                 rubric_ids.add(item["id"])
             _text(errors, f"{w} > 이름", item.get("label"))
             _text(errors, f"{w} > 이 행동이 남았을 때 힌트", item.get('hint'), required=False)
+            for hint in _str_list(errors, f'{w} > 힌트 변형', item.get('hint_variants')):
+                _text(errors, f'{w} > 힌트 변형', hint)
             if 'partial_scene' in item:
                 partial = item['partial_scene']
                 if not isinstance(partial, dict):

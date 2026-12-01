@@ -78,6 +78,8 @@ def observe(stage: dict, text: str) -> list[str]:
         if any(re.search(p, value) for p in criterion.get("exclude", [])):
             continue
         direct = all(any(_affirmed(p, value) for p in group) for group in criterion["patterns"])
+        if criterion.get('id') == 'stairs' and '계단' in criterion.get('label', ''):
+            direct = direct or _stairs_move(value)
         concept = criterion.get('concept')
         # 이미 시작한 세션의 기존 시나리오 사본도 같은 의미의 표현을 인정한다.
         legacy_lift = criterion.get('id') in ('stop_lift', 'no_lift') and '엘리베이터' in criterion.get('label', '')
@@ -94,6 +96,9 @@ def observe(stage: dict, text: str) -> list[str]:
 
 def _affirmed(pattern, value):
     for match in re.finditer(pattern, value):
+        # 패턴의 자유 구간이 '안/못 + 동사'까지 삼킨 경우는 실행 근거가 아니다.
+        if re.search(r'(안|못)(가자|가요|갈|내려|올라|잡|붙잡|가리|보호|누르|누를|기다|대기|따라|따르|덮|읽)', match.group()):
+            continue
         # '막지 마', '보호하지 않아도 돼'를 '막기/보호하기'로 인정하지 않는다.
         # '타지 마'처럼 금지 자체가 행동 기준인 패턴은 이미 부정 표현까지 매칭하므로 유지된다.
         if re.match(r'^[가-힣]{0,3}(지(?:마|말|않)|필요없|안할|안해|안하|못해)', value[match.end():]):
@@ -102,18 +107,31 @@ def _affirmed(pattern, value):
     return False
 
 
+def _stairs_move(value):
+    return _affirmed(r'계단(?:실|쪽)?(?:으로|로|을|를)?(?:천천히|빨리|같이|함께|바로)?(내려|올라|가자|가요|가줘|가세요|가$|갈게|갈래|갑시다|이동|대피|이용)', value)
+
+
 def _elevator_alternative(stage, value):
-    return ('계단' in stage.get('correct_action', '')
-            and _affirmed(r'엘리베이터.{0,6}(위험|대신|말고)', value)
-            and _affirmed(r'계단.{0,8}(가자|가요|갈게|갑시다|이동|내려|대피|이용|선택)', value)
-            and not dangerous(stage, value))
+    if '계단' not in stage.get('correct_action', '') or dangerous(stage, value):
+        return False
+    if _affirmed(r'(?:엘리베이터.{0,6})?(타지말|안탈|이용하지마|이용하지말|사용하지마|사용하지말)', value):
+        return True
+    # 갈림길에서 '계단으로 내려가자'는 동료와 계단을 선택하는 제안이다.
+    # 혼자 가겠다는 말이나 계단 이동 자체를 부정한 말로 동료 제지를 만들지 않는다.
+    route = r'계단(?:실|쪽)?(?:으로|로|을|를)?(?:천천히|빨리|같이|함께|바로)?'
+    inclusive = _affirmed(route + r'(?:내려갑시다|내려가(?:자|요|줘|세요)?|가자|가요|가줘|가세요|가$|갑시다|이동하자|이동해요|대피하자|이용하자)', value)
+    contrast = _affirmed(r'엘리베이터.{0,6}(위험|대신|말고)', value)
+    shared = _affirmed(r'(우리|같이|함께|너도).{0,6}계단.{0,8}(가자|가요|갈게|갑시다|이동|내려|대피|이용|선택)', value)
+    movement = _stairs_move(value)
+    alone = re.search(r'(나(?:는|만|혼자)|혼자).{0,6}계단', value)
+    return bool((inclusive and not alone) or (movement and (contrast or shared)))
 
 
 def _schoolyard_choice(stage, text, value, direct):
     destination = r"운동장(?:쪽)?(?:으로|에|까지)?"
     if re.search(destination + r"(?:안가|가지(?:마|말|않)|이동하지(?:마|말|않)|대피하지(?:마|말|않))", value):
         return False
-    movement = r"(?:가자|가요|갈게|갈래|갑시다|가겠습니다|걸어가|(?:이동|대피|집결)(?:해|하자|할게|합시다|합니다)|가$|이동$)"
+    movement = r"(?:가자|가요|갈게|갈래|갑시다|가겠습니다|가서|가고|걸어가|(?:이동|대피|집결)(?:해|하자|할게|합시다|합니다)|가$|이동$)"
     return (direct or _affirmed(destination + movement, value)) and not dangerous(stage, text)
 
 
