@@ -58,17 +58,24 @@ try:
                 assert page.evaluate('audioProbe.contexts') == 0, '브리핑 전 자동재생 금지'
                 page.get_by_role('button',name='준비 완료').click()
                 play = page.locator('.immersive-play')
+                details = page.get_by_role('button', name='플레이 정보')
                 expect(play).to_have_class(__import__('re').compile(f'theme-{theme}'))
+                details.click()
                 expect(page.get_by_role('button',name='환경음 켜짐')).to_be_visible()
+                page.keyboard.press('Escape')
                 page.wait_for_function('audioProbe.starts > 0')
                 page.wait_for_function("audioProbe.latest.state === 'running'")
                 assert page.evaluate('audioProbe.contexts') == 1
                 if theme == 'quake':
                     assert page.locator('.play-workspace').evaluate("el => getComputedStyle(el).animationName") == 'scene-tremor'
                 if theme == 'fire':
-                    assert float(page.locator('.scene-smoke').evaluate('el => getComputedStyle(el).opacity')) > 0
+                    page.wait_for_function("Number(getComputedStyle(document.querySelector('.scene-smoke')).opacity) > 0")
                 if name == 'desktop' and theme == 'fire':
+                    page.wait_for_function("getComputedStyle(document.querySelector('.scene-smoke')).opacity === '0'")
+                    expect(page.locator('.scene-card.is-current img.scene-background')).to_be_in_viewport()
+                    details.click()
                     page.get_by_role('button',name='환경음 켜짐').click()
+                    page.keyboard.press('Escape')
                     for _ in range(2):
                         page.get_by_role('textbox',name='내가 할 행동').fill('그냥 기다리자')
                         page.get_by_role('button',name='보내기',exact=True).click()
@@ -76,7 +83,9 @@ try:
                     expect(play).to_have_attribute('data-risk','high')
                     assert float(play.evaluate("el => el.style.getPropertyValue('--danger-opacity')")) > 0
                     page.screenshot(path=str(root/'.qa/immersion-risk-high.png'))
+                    details.click()
                     page.get_by_role('button',name='화면 효과 켜짐').click()
+                    page.keyboard.press('Escape')
                     expect(play).to_have_class(__import__('re').compile('effects-off'))
                     page.wait_for_function("getComputedStyle(document.querySelector('.scene-smoke')).opacity === '0'")
                 bounds = page.locator('.composer').bounding_box()
@@ -88,10 +97,12 @@ try:
                     assert page.evaluate('audioProbe.closed') == 1
                     # 끄기 선택은 이어하기에도 유지되고, 다시 켜기는 새 컨텍스트를 만든다.
                     page.locator('.resume-banner').get_by_role('button',name='이어하기',exact=True).click()
+                    details.click()
                     expect(page.get_by_role('button',name='환경음 꺼짐')).to_be_visible()
                     assert page.evaluate('audioProbe.contexts') == 1
                     before = page.evaluate('audioProbe.starts')
                     page.get_by_role('button',name='환경음 꺼짐').click()
+                    page.keyboard.press('Escape')
                     page.wait_for_function(f'audioProbe.starts > {before}')
                     page.get_by_role('button',name='← 목록',exact=True).click()
                     assert page.evaluate('audioProbe.closed') == 2
@@ -132,18 +143,19 @@ try:
           const kinds = ['crackle','alarm','smoke','door','siren','rumble','settle','steps','wind','assembly','stall','intercom','vent','rescue','hall'];
           const results = [];
           for (const kind of kinds) {
-            const ctx = new OfflineAudioContext(1, 48000 * 2, 48000);
+            const ctx = new OfflineAudioContext(1, 48000 * 4, 48000);
             const stop = playSoundscape(ctx, kind, .5);
             const output = (await ctx.startRendering()).getChannelData(0);
             let peak = 0, sum = 0;
             for (const sample of output) { peak = Math.max(peak, Math.abs(sample)); sum += sample * sample; }
-            stop(); results.push({kind, peak, rms:Math.sqrt(sum/output.length)});
+            const tail = output.subarray(48000 * 3.7);
+            stop(); results.push({kind, peak, rms:Math.sqrt(sum/output.length), silent:tail.every(sample => sample === 0)});
           }
           return results;
         }''')
         for result in rendered:
-            assert .001 < result['peak'] < .9 and result['rms'] > .00005, result
-        print('PASS 15 soundscapes: rendered signal present, no clipping',flush=True)
+            assert .001 < result['peak'] < .9 and result['rms'] > .00005 and result['silent'], result
+        print('PASS 15 soundscapes: rendered signal present, no clipping, silent after fade',flush=True)
         browser.close()
 finally:
     server.terminate()

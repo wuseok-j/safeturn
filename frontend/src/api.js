@@ -61,7 +61,11 @@ export const activePlay = {
     try {
       localStorage.setItem("mia-active-play", JSON.stringify({
         sessionId, savedAt: Date.now(),
-        scenario: { id: scenario.id, title: scenario.title, category: scenario.category, briefing: scenario.briefing || {} },
+        scenario: {
+          id: scenario.id, title: scenario.title, category: scenario.category,
+          briefing: scenario.briefing || {}, assessment_mode: scenario.assessment_mode,
+          characters: scenario.characters?.map(({ name, image }) => ({ name, image })),
+        },
       }));
     } catch { /* 저장 불가 환경은 무시 */ }
   },

@@ -132,7 +132,8 @@ def save_session(s, saved_messages: int, saved_decisions: int) -> tuple[int, int
     ts = now()
     state = {"stage_results": s.stage_results, "actions": s.actions,
              "evidence": s.evidence, "conditions": s.conditions,
-             "processed_requests": s.processed_requests}
+             "processed_requests": s.processed_requests, "scene_history": s.scene_history,
+             "termination_reason": s.termination_reason}
     with _write_lock, connect() as conn:
         conn.execute(
             """INSERT INTO sessions (id, scenario_id, scenario_version, status, stage_index, risk, turns_in_stage,

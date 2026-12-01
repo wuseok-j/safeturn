@@ -6,15 +6,16 @@ AI의 correct 제안만으로 근거를 만들어 내지 않는다.
 import re
 
 
-NOT_ACTION = re.compile(r"라고하면|라고말하면|안할|안하겠|하지않(?!고|은채)|하지말(?!고)")
+NOT_ACTION = re.compile(r"(?:라고|자고|다고)(?:하면|말하면)|안할|안하겠|하지않(?!고|은채)|하지말(?!고)")
 QUESTION_END = re.compile(r"(?:까|되나요|괜찮나요|어떻게돼|어떡해|어때|[아어해여]도(?:돼|되나))요?$")
+CHOICE_END = re.compile(r"(?:자|을게|할게|갈게|볼게|줄게|을래|할래|겠어|겠습니다|했어|해줘)$")
 
 
 # 같은 대상을 가리키는 여러 표기를 하나로 통일한다. 시나리오 패턴은 대표 표기만 쓰면 된다.
 # 띄어쓰기를 지운 문장에 적용하므로, 다른 낱말 속에 우연히 섞인 경우는 예외로 둔다.
 SYNONYMS = [
     # 엘레베이터·엘리베이타·엘베·승강기·리프트
-    (re.compile(r"엘[리레래]베이?[터타]|엘베이[터타]|엘베|승강기|리프트|elevator"), "엘리베이터"),
+    (re.compile(r"엘리베티어|엘[리레래]베이?[터타]|엘베이[터타]|엘베|승강기|리프트|elevator"), "엘리베이터"),
     # 쌤·샘·선생·담임·교사 ('학교사람' 속 교사, '샘물' 속 샘은 제외)
     (re.compile(r"담임(?:선생님?|쌤|샘)?|선생님?|쌤|샘(?!물)|(?<!학)교사"), "선생님"),
     # 화재벨·소방벨·경보기·화재경보기·비상 버튼·비상밸
@@ -64,6 +65,10 @@ def action_text(text: str) -> str:
     return "".join(kept)
 
 
+def has_choice(text: str) -> bool:
+    return bool(CHOICE_END.search(action_text(text)))
+
+
 def observe(stage: dict, text: str) -> list[str]:
     value = action_text(text)
     if not value:
@@ -77,6 +82,11 @@ def observe(stage: dict, text: str) -> list[str]:
         # 이미 시작한 세션의 기존 시나리오 사본도 같은 의미의 표현을 인정한다.
         legacy_lift = criterion.get('id') in ('stop_lift', 'no_lift') and '엘리베이터' in criterion.get('label', '')
         alternative = (concept == 'avoid_elevator' or legacy_lift) and _elevator_alternative(stage, value)
+        legacy_schoolyard = criterion.get('id') == 'distance' and any(
+            '운동장' in fact and '집결 표지판' in fact for fact in (stage.get('facts') or [])
+        )
+        if concept == 'schoolyard_destination' or legacy_schoolyard:
+            direct = _schoolyard_choice(stage, text, value, direct)
         if direct or alternative:
             found.append(criterion["id"])
     return found
@@ -99,13 +109,22 @@ def _elevator_alternative(stage, value):
             and not dangerous(stage, value))
 
 
+def _schoolyard_choice(stage, text, value, direct):
+    destination = r"운동장(?:쪽)?(?:으로|에|까지)?"
+    if re.search(destination + r"(?:안가|가지(?:마|말|않)|이동하지(?:마|말|않)|대피하지(?:마|말|않))", value):
+        return False
+    movement = r"(?:가자|가요|갈게|갈래|갑시다|가겠습니다|걸어가|(?:이동|대피|집결)(?:해|하자|할게|합시다|합니다)|가$|이동$)"
+    return (direct or _affirmed(destination + movement, value)) and not dangerous(stage, text)
+
+
 def dangerous(stage: dict, text: str) -> bool:
     return danger_outcome(stage, text) is not None
 
 
 def danger_outcome(stage: dict, text: str) -> dict | None:
     default = stage.get('if_wrong', {})
-    outcomes = [*default.get('events', []), {**default, 'patterns': stage.get('danger_patterns', [])}]
+    outcomes = [{**default, **event} for event in default.get('events', [])]
+    outcomes.append({**default, 'patterns': stage.get('danger_patterns', [])})
     # 문장별로 검사해 부정/질문/나중의 조건부 행동과 현재 실행을 구분한다.
     # 한 문장의 안전한 조건이 뒤 문장의 위험 행동까지 숨기면 안 된다.
     for sentence in re.split(r"(?<=[?？!！.。\n])", text):

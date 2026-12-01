@@ -42,7 +42,7 @@ class ContentTests(unittest.TestCase):
         turn = client.post(url, json={'text': '그냥 기다리자'}).json()
         self.assertEqual(turn['stage'], 1)
         self.assertEqual(turn['action_scene']['kind'], 'outcome')
-        self.assertEqual(turn['action_scene']['image'], 'fire_office/stage1-ai.jpg')
+        self.assertEqual(turn['action_scene']['image'], 'fire_office/outcome-delay.jpg')
         self.assertEqual(turn['action_scene']['message_count'], 2)
         turn = client.post(url, json={'text': '불이야!'}).json()
         self.assertEqual(turn['stage'], 1)
@@ -63,30 +63,25 @@ class ContentTests(unittest.TestCase):
         self.assertEqual(turn['stage_mistakes'], 0)
         self.assertIsNone(turn['action_scene'])
 
-    def test_free_action_images_match_the_intent(self):
+    def test_assessment_turns_without_progress_do_not_add_images(self):
         client = TestClient(app)
         turn = client.post('/sessions', json={'scenario_id': 'earthquake_school'}).json()
         url = f"/sessions/{turn['session_id']}/messages"
-        for text, image in [('벽을 두드려볼게', 'action-knock.jpg'),
-                            ('휴대폰으로 바닥을 비춰볼게', 'action-light.jpg'),
-                            ('손으로 벽을 만져볼게', 'action-hands.jpg')]:
+        for text in ['벽을 두드려볼게', '휴대폰으로 바닥을 비춰볼게', '손으로 벽을 만져볼게', '벽을 두드려볼까?']:
             with self.subTest(text=text):
                 turn = client.post(url, json={'text': text}).json()
                 self.assertEqual(turn['stage'], 1)
                 self.assertEqual(turn['stage_mistakes'], 0)
-                scene = turn['action_scene']
-                self.assertEqual(scene['kind'], 'outcome')
-                self.assertEqual(scene['image'], f'interactions/{image}')
-                self.assertEqual(scene['description'], turn['messages'][1]['text'])
-        turn = client.post(url, json={'text': '벽을 두드려볼까?'}).json()
-        self.assertIsNone(turn['action_scene'])
+                self.assertIsNone(turn['action_scene'])
+                self.assertEqual(turn['scenes'], [])
+                self.assertEqual([message['role'] for message in turn['messages']], ['user', 'character'])
 
     def test_partial_action_has_a_persistent_scene_and_an_indirect_hint(self):
         client = TestClient(app)
         for sid, text, image, hint, rest in [
             ('earthquake_school', '책상 아래에 숨자', 'partial-shelter.jpg', '책상이 자꾸 밀려', '책상 다리를 잡을게'),
-            ('fire_office', '불이야!', 'partial-warn.jpg', '여기 없는 사람들', '119에 신고할게요'),
-            ('elevator_apartment', '문 억지로 열지 마', 'partial-stop-door.jpg', '밖에 있는 사람들', '인터폰을 눌러서 갇혔다고 알리자'),
+            ('fire_office', '불이야!', 'partial-warn.jpg', '닫힌 문 너머까지는 소리가 닿지', '119에 신고할게요'),
+            ('elevator_apartment', '문 억지로 열지 마', 'partial-stop-door.jpg', '조작반에 종 모양', '인터폰을 눌러서 갇혔다고 알리자'),
         ]:
             with self.subTest(scenario=sid):
                 start = client.post('/sessions', json={'scenario_id': sid}).json()
@@ -111,6 +106,18 @@ class ContentTests(unittest.TestCase):
                 final = client.post(f'{url}/messages', json={'text': rest}).json()
                 self.assertEqual(final['stage'], 2)
                 self.assertEqual(final['confirmed_actions'], [])
+
+    def test_assessment_stages_have_clues_for_each_unfinished_choice(self):
+        for scenario in harness.SCENARIOS.values():
+            if not scenario.get('assessment_mode'):
+                continue
+            for stage in scenario['stages']:
+                with self.subTest(scenario=scenario['id'], stage=stage['stage']):
+                    self.assertTrue(stage['assessment_cue'].strip())
+                    self.assertNotIn(stage['correct_action'], stage['opening_line'])
+                    if len(stage['rubric']) > 1:
+                        for item in stage['rubric']:
+                            self.assertTrue(item['hint'].strip(), item['id'])
 
     def test_elevator_stage_action_and_completion_images(self):
         client = TestClient(app)

@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import cms, harness, ai, rules
 import os
-from .schemas import ActionScene, MessageRequest, Report, ScenarioSummary, StartRequest, Turn
+from .schemas import ActionScene, MessageRequest, Report, ScenarioSummary, SceneEvent, StartRequest, Turn
 
 app = FastAPI(title="SafeTurn 재난·안전 롤플레잉 API")
 app.add_middleware(
@@ -76,8 +76,31 @@ def _action_scene(s: harness.Session, stage: dict, messages: list[dict]) -> Acti
         action = rules.action_text(evidence.get(option["evidence"], ""))
         if any(keyword.strip() and rules.compact(keyword) in action for keyword in option["contains"]):
             return ActionScene(image=option["image"], description=option["description"], message_count=message_count)
-    return ActionScene(image=stage["action_image"], description=stage.get("action_description") or stage["correct_action"],
+    description = stage.get("action_description") or (
+        "선택한 행동이 다음 장면으로 이어졌습니다." if s.scenario.get('assessment_mode') else stage["correct_action"]
+    )
+    return ActionScene(image=stage["action_image"], description=description,
                        message_count=message_count)
+
+
+def _record_stage(s: harness.Session, turn: Turn, start_index: int) -> SceneEvent:
+    cleared = turn.status == 'cleared'
+    index = len(s.transcript)
+    if not cleared:
+        for i in range(len(s.transcript) - 1, start_index - 1, -1):
+            message = s.transcript[i]
+            if message['role'] == 'narrator' and message['text'] == turn.situation:
+                index = i
+                break
+    scene = SceneEvent(
+        message_index=index, kind='cleared' if cleared else 'stage',
+        title='대피 완료' if cleared else turn.stage_title, image=turn.image,
+        description='함께 안전한 장소에 도착했습니다.' if cleared else turn.situation,
+        caption='안전하게 대피했어요' if cleared else turn.speaker,
+        portrait=turn.speaker_image, integrated=turn.image_includes_speaker,
+    )
+    s.scene_history.append(scene.model_dump())
+    return scene
 
 
 @app.get("/scenarios", response_model=list[ScenarioSummary])
@@ -99,8 +122,11 @@ def start_session(req: StartRequest, x_admin_token: str | None = Header(default=
     # 작성 중(draft) 시나리오는 운영자 미리 플레이로만 시작할 수 있다.
     if not sc or not (_published(sc) or cms.admin_token_ok(x_admin_token)):
         raise HTTPException(404, "시나리오를 찾을 수 없습니다.")
-    s, messages = harness.create_session(req.scenario_id)
-    return _turn(s, messages)
+    s, messages = harness.create_session(req.scenario_id, persist_result=False)
+    response = _turn(s, messages)
+    response.scenes.append(_record_stage(s, response, 0))
+    harness.persist(s)
+    return response
 
 
 @app.get("/sessions/{session_id}", response_model=Turn)
@@ -108,7 +134,12 @@ def resume_session(session_id: str):
     """이어하기: 지금까지의 대화 전체와 현재 상태를 돌려준다."""
     with harness.session_guard(session_id):
         s = _get(session_id)
-        return _turn(s, [{"role": m["role"], "name": m["name"], "text": m["text"]} for m in s.transcript])
+        response = _turn(s, s.transcript)
+        if not s.scene_history:
+            _record_stage(s, response, 0)
+            harness.persist(s)
+        response.scenes = [SceneEvent(**scene) for scene in s.scene_history]
+        return response
 
 
 @app.post("/sessions/{session_id}/messages", response_model=Turn)
@@ -125,6 +156,9 @@ def send_message(session_id: str, req: MessageRequest):
         stage = harness.current_stage(s)
         if req.expected_stage is not None and req.expected_stage != stage['stage']:
             raise HTTPException(409, '장면이 이미 변경되어 최신 대화를 불러옵니다. 내용을 확인한 뒤 다시 입력하세요.')
+        if not s.scene_history:
+            _record_stage(s, _turn(s, []), 0)
+        offset = len(s.transcript)
         messages = harness.handle_message(s, req.text, persist_result=False)
         advanced = s.status == "cleared" or harness.current_stage(s)["stage"] != stage["stage"]
         action_scene = _action_scene(s, stage, messages) if advanced else None
@@ -135,6 +169,18 @@ def send_message(session_id: str, req: MessageRequest):
                                                kind=message.get('scene_kind', 'outcome'))
                     break
         response = _turn(s, messages, action_scene)
+        response.message_offset = offset
+        if action_scene:
+            labels = {'action': '행동 확인', 'outcome': '행동 결과', 'partial': '중간 행동 확인'}
+            scene = SceneEvent(
+                message_index=offset + action_scene.message_count, kind=action_scene.kind,
+                title=labels[action_scene.kind], image=action_scene.image,
+                description=action_scene.description, caption=stage['title'],
+            )
+            s.scene_history.append(scene.model_dump())
+            response.scenes.append(scene)
+        if advanced:
+            response.scenes.append(_record_stage(s, response, offset))
         if req.request_id:
             s.processed_requests[req.request_id] = {'text': req.text, 'response': response.model_dump()}
             while len(s.processed_requests) > 32:

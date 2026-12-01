@@ -59,6 +59,8 @@ def check(sc: dict) -> dict:
         errors.append("id: 영문 소문자로 시작하고 소문자·숫자·밑줄만 3~40자 (예: earthquake_school)")
     if sc.get("status", "published") not in STATUSES:
         errors.append("status: draft 또는 published 여야 합니다.")
+    if 'assessment_mode' in sc and not isinstance(sc['assessment_mode'], bool):
+        errors.append('assessment_mode: true 또는 false여야 합니다.')
     for key in ("title", "summary", "category"):
         _text(errors, key, sc.get(key))
     _text(errors, "대피 완료 이미지", sc.get("cleared_image"), required=False)
@@ -119,6 +121,8 @@ def check(sc: dict) -> dict:
             _text(errors, f"{where} > {label}", st.get(key))
         _text(errors, f"{where} > 행동 이미지", st.get("action_image"), required=False)
         _text(errors, f"{where} > 행동 이미지 설명", st.get("action_description"), required=False)
+        _text(errors, f"{where} > 리포트 설명", st.get("correct_reason"), required=False)
+        _text(errors, f"{where} > 중간 단서", st.get("assessment_cue"), required=False)
         if "image_includes_speaker" in st and not isinstance(st["image_includes_speaker"], bool):
             errors.append(f"{where} > 장면에 인물 포함: true 또는 false여야 합니다.")
         if st.get("character_id") not in char_ids:
@@ -128,12 +132,14 @@ def check(sc: dict) -> dict:
         if nxt != expected:
             errors.append(f"{where} > 다음 단계: {expected if expected else '없음(마지막 단계)'} 이어야 합니다.")
         wrong = st.get("if_wrong")
+        risk_specs = []
         if not isinstance(wrong, dict):
             errors.append(f"{where} > 틀렸을 때: 정보가 없습니다.")
         else:
+            risk_specs.append((where, wrong))
             _text(errors, f"{where} > 틀렸을 때 전개", wrong.get("narration"))
             _text(errors, f"{where} > 틀렸을 때 반응 대사", wrong.get("reply"), required=False)
-            _text(errors, f"{where} > 틀렸을 때 이미지", wrong.get("image"), required=False)
+            _text(errors, f"{where} > 틀렸을 때 이미지", wrong.get("image"), required=bool(sc.get('assessment_mode')))
             if not isinstance(wrong.get("risk_delta"), int) or not 0 <= wrong["risk_delta"] <= 10:
                 errors.append(f"{where} > 틀렸을 때 위험도: 0~10 정수")
             events = wrong.get('events', [])
@@ -145,6 +151,7 @@ def check(sc: dict) -> dict:
                 if not isinstance(event, dict):
                     errors.append(f'{w}: 형식 오류')
                     continue
+                risk_specs.append((w, event))
                 _text(errors, f'{w} > 전개', event.get('narration'))
                 _text(errors, f'{w} > 반응 대사', event.get('reply'), required=False)
                 _text(errors, f'{w} > 결과 이미지', event.get('image'), required=False)
@@ -171,7 +178,9 @@ def check(sc: dict) -> dict:
         if not isinstance(rubric, list):
             errors.append(f"{where} > 행동 기준: 목록이어야 합니다.")
             rubric = []
-        if not rubric:
+        if not rubric and sc.get('assessment_mode'):
+            errors.append(f"{where}: 평가형 시나리오에는 행동 기준이 하나 이상 필요합니다.")
+        elif not rubric:
             warnings.append(f"{where}: 행동 기준이 없으면 AI 판정만으로 통과합니다. 서버 검증을 위해 하나 이상 넣어 주세요.")
         rubric_ids: set[str] = set()
         for k, item in enumerate(rubric, start=1):
@@ -192,6 +201,7 @@ def check(sc: dict) -> dict:
                 else:
                     _text(errors, f'{w} > 중간 장면 이미지', partial.get('image'))
                     _text(errors, f'{w} > 중간 장면 설명', partial.get('situation'))
+                    _text(errors, f'{w} > 중간 장면 단서', partial.get('cue'), required=False)
             groups = item.get("patterns")
             if not isinstance(groups, list) or not groups or not all(isinstance(g, list) and g for g in groups):
                 errors.append(f"{w} > 인정할 표현: 표현 묶음이 하나 이상 필요합니다.")
@@ -207,6 +217,12 @@ def check(sc: dict) -> dict:
             for s_idx in item.get("source_indices") or []:
                 if not isinstance(s_idx, int) or not 0 <= s_idx < source_count:
                     errors.append(f"{w} > 근거 출처 번호 {s_idx}: 출처 목록에 없습니다.")
+        for label, spec in risk_specs:
+            if 'terminal' in spec and not isinstance(spec['terminal'], bool):
+                errors.append(f'{label} > 즉시 종료: true 또는 false여야 합니다.')
+            for key in _str_list(errors, f'{label} > 무효가 되는 행동', spec.get('invalidates')):
+                if key not in rubric_ids:
+                    errors.append(f'{label} > 무효가 되는 행동: {key}은(는) 이 단계에 없습니다.')
         alternatives = st.get("action_alternatives", [])
         if not isinstance(alternatives, list):
             errors.append(f"{where} > 행동 대체 컷: 목록이어야 합니다.")

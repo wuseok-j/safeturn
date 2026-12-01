@@ -39,6 +39,17 @@ CASES = {
 
 
 class RiskTests(unittest.TestCase):
+    def test_boarding_spelling_and_phrasing_across_scenarios(self):
+        for sid, index in [('fire_office', 1), ('earthquake_school', 2), ('elevator_apartment', 4)]:
+            stage = harness.SCENARIOS[sid]['stages'][index]
+            for text in ['엘리베이터에 바로 타자', '엘리베티어 타자', '엘리베이터에 탔어']:
+                with self.subTest(sid=sid, text=text):
+                    self.assertTrue(rules.dangerous(stage, text))
+            for text in ['엘리베티어 타도 돼?', '엘리베이터를 타자고 하면 위험해',
+                         '엘리베이터 말고 계단으로 가자', '엘리베이터에는 타지 마']:
+                with self.subTest(sid=sid, text=text):
+                    self.assertFalse(rules.dangerous(stage, text))
+
     def test_expanded_expressions_raise_risk_even_when_ai_says_unclear(self):
         client = TestClient(app)
         with patch('app.ai.judge_action', return_value={
@@ -53,7 +64,10 @@ class RiskTests(unittest.TestCase):
                             stage = harness.current_stage(session)
                             response = client.post(f'/sessions/{session.id}/messages', json={'text': text})
                             self.assertEqual(response.status_code, 200)
-                            self.assertEqual(response.json()['risk'], stage['if_wrong']['risk_delta'])
+                            outcome = rules.danger_outcome(stage, text)
+                            terminal = outcome.get('terminal', False)
+                            self.assertEqual(response.json()['risk'], session.scenario['max_risk'] if terminal else outcome['risk_delta'])
+                            self.assertEqual(response.json()['status'], 'failed' if terminal else 'playing')
                             self.assertEqual(session.timeline[-1]['verdict'], 'wrong')
                             self.assertEqual(session.timeline[-1]['risk_before'], 0)
                             self.assertEqual(session.timeline[-1]['risk_after'], session.risk)

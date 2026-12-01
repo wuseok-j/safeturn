@@ -70,6 +70,8 @@ class Session:
     timeline: list[dict] = field(default_factory=list)
     report: dict | None = None                  # 한 번 만든 리포트는 저장해서 재사용 (AI 재호출 방지)
     processed_requests: dict = field(default_factory=dict)
+    scene_history: list[dict] = field(default_factory=list)
+    termination_reason: str = ""
     # DB 저장 위치 표시 (저장 안 함): 지난번까지 저장한 대화·판단 개수 → 다음엔 그 뒤만 추가
     saved_messages: int = field(default=0, repr=False)
     saved_decisions: int = field(default=0, repr=False)
@@ -114,6 +116,7 @@ def public_scenario(sc: dict) -> dict:
         "category": sc["category"], "thumbnail": sc.get("thumbnail"),
         "estimated_minutes": sc.get("estimated_minutes"),
         "total_stages": len(sc["stages"]),
+        "assessment_mode": sc.get("assessment_mode", False),
         "briefing": sc.get("briefing", {}),
         "characters": [{"name": c["name"], "role": c["role"], "image": c.get("image"),
                         "introduction": c.get("introduction") or "", "quote": c.get("quote") or ""}
@@ -123,12 +126,13 @@ def public_scenario(sc: dict) -> dict:
 
 # ---------- 진행 ----------
 
-def create_session(scenario_id: str) -> tuple[Session, list[dict]]:
+def create_session(scenario_id: str, *, persist_result: bool = True) -> tuple[Session, list[dict]]:
     sc = SCENARIOS[scenario_id]
     s = Session(id=uuid.uuid4().hex[:12], scenario=sc)
     SESSIONS[s.id] = s
     out = _enter_stage(s)
-    persist(s)
+    if persist_result:
+        persist(s)
     return s, out
 
 
@@ -163,6 +167,8 @@ def get_session(session_id: str) -> Session | None:
         evidence={int(k): v for k, v in state.get("evidence", {}).items()},
         conditions=state.get("conditions", {}),
         processed_requests=state.get('processed_requests', {}),
+        scene_history=state.get('scene_history', []),
+        termination_reason=state.get('termination_reason', ''),
         transcript=data["messages"], timeline=data["decisions"], report=data["report"],
         saved_messages=len(data["messages"]), saved_decisions=len(data["decisions"]),
     )
@@ -229,6 +235,26 @@ def _handle_message(s: Session, text: str) -> list[dict]:
         _apply_partial(s, st, ch, text, fresh, missing, out)
         return out
 
+    if s.scenario.get('assessment_mode'):
+        if fresh:
+            s.evidence.setdefault(number, {}).update(dict.fromkeys(fresh, text))
+            s.actions.setdefault(number, []).append(text)
+            _say(s, out, 'character', ch['name'], st['reactions']['correct'])
+            _complete_stage(s, st, text, out)
+        else:
+            choice = rules.has_choice(text)
+            reply = _assessment_prompt(ch)
+            if observed or choice:
+                remaining_hint = missing[0].get('hint') if evidence and missing else None
+                reply = remaining_hint or st.get('assessment_cue') or reply
+            _say(s, out, 'character', ch['name'], reply)
+            if choice and text not in s.actions.get(number, []) and not observed:
+                s.actions.setdefault(number, []).append(text)
+                _record(s, st, text, 'unclear', s.risk, '장면에서 확인된 변화가 없습니다.')
+            else:
+                s.free_turns_in_stage += 1
+        return out
+
     # 4) 나머지 입력의 캐릭터 대사 및 판정 제안
     history = [t for t in s.transcript if t["stage"] == st["stage"]
                and not (t["role"] == "user" and safety.check(t["text"]))][-MAX_HISTORY_MESSAGES:]
@@ -283,21 +309,34 @@ def _handle_message(s: Session, text: str) -> list[dict]:
     actions.append(text)
 
     if verdict == "correct":
-        s.stage_results[st["stage"]] = "correct"
-        _record(s, st, text, verdict, before_risk, "단계 행동 확인")
-        _record_success_condition(s, st, out)
-        out += _go_next(s, st["next_if_correct"])
+        _complete_stage(s, st, text, out)
         return out
 
     _record(s, st, text, verdict, before_risk, interaction or "행동 추가 확인 필요")
     return out
 
 
+def _complete_stage(s: Session, st: dict, text: str, out: list[dict]) -> None:
+    s.stage_results[st["stage"]] = "correct"
+    _record(s, st, text, "correct", s.risk, "단계 행동 확인")
+    _record_success_condition(s, st, out)
+    out.extend(_go_next(s, st["next_if_correct"]))
+
+
+def _assessment_prompt(ch: dict) -> str:
+    if '존댓말' in ch.get('speech_style', ''):
+        return '지금 하실 행동을 말씀해 주시겠습니까?'
+    return '지금 네가 할 행동을 말해 줄래?'
+
+
 def partial_progress(s: Session, st: dict) -> tuple[list[str], dict]:
     if s.status != 'playing':
         return [], {}
     confirmed = [item for item in st.get('rubric', []) if item['id'] in s.evidence.get(st['stage'], {})]
-    scene = next((item['partial_scene'] for item in reversed(confirmed) if item.get('partial_scene')), {})
+    by_id = {item['id']: item for item in confirmed}
+    order = s.evidence.get(st['stage'], {})
+    scene = next((by_id[key]['partial_scene'] for key in reversed(order)
+                  if key in by_id and by_id[key].get('partial_scene')), {})
     return [item['label'] for item in confirmed], scene
 
 
@@ -306,32 +345,49 @@ def _apply_partial(s: Session, st: dict, ch: dict, text: str, fresh: list[str], 
     s.evidence.setdefault(number, {}).update(dict.fromkeys(fresh, text))
     s.actions.setdefault(number, []).append(text)
     labels, scene = partial_progress(s, st)
+    assessment = s.scenario.get('assessment_mode')
+    if assessment:
+        scene = next((item['partial_scene'] for item in reversed(st['rubric'])
+                      if item['id'] in fresh and item.get('partial_scene')), {})
     description = scene.get('situation') or f'지금까지 확인한 행동 · {" · ".join(labels)}'
     _say(s, out, 'narrator', '행동 확인', description)
     out[-1]['outcome_image'] = scene.get('image') or st.get('image')
     out[-1]['scene_kind'] = 'partial'
     polite = '존댓말' in ch.get('speech_style', '')
     fallback = '말씀하신 대로 했습니다. 이어서 무엇을 확인할까요?' if polite else '말한 대로 했어. 지금 상황에서 뭘 더 살펴볼까?'
-    _say(s, out, 'character', ch['name'], missing[0].get('hint') or fallback)
+    if assessment:
+        reply = missing[0].get('hint') or scene.get('cue') or st.get('assessment_cue') or _assessment_prompt(ch)
+    else:
+        reply = missing[0].get('hint') or fallback
+    _say(s, out, 'character', ch['name'], reply)
     _record(s, st, text, 'unclear', s.risk, description)
 
 
 def _apply_danger(s: Session, st: dict, ch: dict, text: str, danger: dict, out: list[dict]) -> None:
     before_risk = s.risk
     if st.get('rubric'):
-        s.evidence[st['stage']] = {}
+        if s.scenario.get('assessment_mode'):
+            evidence = s.evidence.get(st['stage'], {})
+            for key in danger.get('invalidates', []):
+                evidence.pop(key, None)
+        else:
+            s.evidence[st['stage']] = {}
     s.actions.setdefault(st['stage'], []).append(text)
     s.turns_in_stage += 1
-    s.risk += danger['risk_delta']
+    terminal = danger.get('terminal', False)
+    limit = s.scenario['max_risk']
+    s.risk = limit if terminal else min(limit, s.risk + danger['risk_delta'])
     _say(s, out, 'narrator', '상황', danger['narration'])
     out[-1]['outcome_image'] = danger.get('image') or st.get('image')
-    _say(s, out, 'character', ch['name'], danger.get('reply') or st['reactions']['wrong'])
+    reply = danger.get('reply') or (_assessment_prompt(ch) if s.scenario.get('assessment_mode') else st['reactions']['wrong'])
+    _say(s, out, 'character', ch['name'], reply)
     _record(s, st, text, 'wrong', before_risk, danger['narration'])
-    if s.risk >= s.scenario['max_risk']:
+    if terminal or s.risk >= limit:
         s.stage_results[st['stage']] = 'failed'
         s.status = 'failed'
-        _say(s, out, 'system', '결과',
-             '누적된 위험으로 더 진행하기 어려워 구조대가 개입했습니다. 리포트에서 어떤 일이 있었는지 돌아보세요.')
+        s.termination_reason = danger['narration'] if terminal else ''
+        _say(s, out, 'system', '결과', '이 선택으로 플레이가 종료됐습니다. 리포트에서 결과를 확인하세요.' if terminal
+             else '누적된 위험으로 더 진행하기 어려워 구조대가 개입했습니다. 리포트에서 어떤 일이 있었는지 돌아보세요.')
 
 
 def _record(s: Session, st: dict, text: str, verdict: str, before: int, outcome: str) -> None:
@@ -448,6 +504,7 @@ def build_report(s: Session) -> dict:
             "criterion": ev["criterion"],
             "result": results[ev["stage"]],          # correct | failed | not_reached
             "correct_action": st["correct_action"],  # 리포트에서는 정답 공개 (학습용)
+            "correct_reason": st.get("correct_reason", ""),
             "comment": str(comments.get(ev["id"], ""))[:MAX_REPLY_CHARS],
             "user_actions": s.actions.get(ev["stage"], []),
             "attempts": len(s.actions.get(ev["stage"], [])),
@@ -463,6 +520,7 @@ def build_report(s: Session) -> dict:
         "session_id": s.id,
         "scenario_title": sc["title"],
         "status": s.status,
+        "termination_reason": s.termination_reason,
         "risk": s.risk,
         "max_risk": sc["max_risk"],
         "passed": sum(c["result"] == "correct" for c in checks),

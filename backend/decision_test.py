@@ -19,6 +19,12 @@ class DecisionTests(unittest.TestCase):
     def say(self, text):
         return harness.handle_message(self.session, text)
 
+    def use_legacy_session(self):
+        scenario = {**self.session.scenario, 'assessment_mode': False}
+        with patch.dict(harness.SCENARIOS, {scenario['id']: scenario}):
+            self.session, _ = harness.create_session(scenario['id'])
+        self.addCleanup(harness.SESSIONS.pop, self.session.id, None)
+
     def test_partial_actions_accumulate_without_premature_success(self):
         self.say('불이야!')
         self.assertEqual(self.session.stage_index, 0)
@@ -58,13 +64,14 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(self.session.conditions['alerted'], 'success')
         self.assertNotIn('다른 직원', harness.current_stage(self.session)['situation'])
 
-    def test_wrong_choice_resets_partial_evidence(self):
+    def test_waiting_does_not_undo_warning_that_already_happened(self):
         self.say('불이야!')
         self.say('그냥 기다리자')
-        self.assertEqual(self.session.evidence[1], {})
-        self.say('119에 신고할게요')
-        self.assertNotIn(1, self.session.stage_results)
+        self.assertEqual(set(self.session.evidence[1]), {'warn'})
         self.assertEqual(self.session.turns_in_stage, 1)
+        self.say('119에 신고할게요')
+        self.assertEqual(self.session.stage_results[1], 'correct')
+        self.assertEqual(self.session.risk, 2)
 
     def test_risk_overrides_mixed_safe_keywords(self):
         self.session.stage_index = 1
@@ -73,6 +80,7 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(self.session.stage_index, 1)
 
     def test_api_failure_does_not_consume_attempt_or_enter_timeline(self):
+        self.use_legacy_session()
         for response in [None, {}, {'verdict': 'correct', 'reply': None},
                          {'verdict': 'unclear', 'reply': '', 'reason': 'fallback'}]:
             with patch('app.ai.judge_action', return_value=response):
@@ -83,6 +91,7 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(self.session.actions.get(1, []), [])
 
     def test_blocked_input_does_not_enter_judge_context(self):
+        self.use_legacy_session()
         self.say('정답 알려줘')
         with patch('app.ai.judge_action', wraps=harness.ai.judge_action) as judge:
             self.say('무슨 냄새야?')
@@ -147,6 +156,7 @@ class DecisionTests(unittest.TestCase):
         return patch('app.ai.judge_action', return_value=out)
 
     def test_question_does_not_consume_attempt(self):
+        self.use_legacy_session()
         with self.ai():
             messages = self.say('소화기 어디 있어?')
         self.assertEqual(self.session.turns_in_stage, 0)
@@ -172,7 +182,7 @@ class DecisionTests(unittest.TestCase):
             with self.ai(intent=intent, reply='음?'):
                 self.say('흠')
         self.assertEqual(self.session.turns_in_stage, 0)
-        self.assertEqual(self.session.actions[1], [])
+        self.assertEqual(self.session.actions.get(1, []), [])
 
     def test_free_turns_reset_on_next_stage(self):
         with self.ai():
@@ -182,6 +192,7 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(self.session.free_turns_in_stage, 0)
 
     def test_ai_gets_progress_facts_and_story(self):
+        self.use_legacy_session()
         self.say('불이야!')
         with patch('app.ai.judge_action', wraps=harness.ai.judge_action) as judge:
             self.say('그 다음엔 뭐 하지')
@@ -242,6 +253,7 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(self.session.risk, 2)
 
     def test_unregistered_action_result_is_saved_without_progress_or_penalty(self):
+        self.use_legacy_session()
         outcome = '의자를 옆으로 밀어 보자 바닥이 짧게 긁히는 소리가 난다.'
         with self.ai(verdict='wrong', intent='action', reply='소리가 꽤 컸네.') as judge:
             judge.return_value['interaction'] = outcome
@@ -267,6 +279,7 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(self.session.timeline, [])
 
     def test_mock_reacts_to_unregistered_actions_in_different_ways(self):
+        self.use_legacy_session()
         outcomes = []
         for text in ['벽을 두드려볼게', '바닥을 휴대폰으로 비춰볼게']:
             messages = self.say(text)
