@@ -243,10 +243,10 @@ def _handle_message(s: Session, text: str) -> list[dict]:
             _complete_stage(s, st, text, out)
         else:
             choice = rules.has_choice(text)
-            reply = _assessment_prompt(ch)
+            reply = _assessment_prompt(ch, st, s.transcript)
             if observed or choice:
-                remaining_hint = missing[0].get('hint') if evidence and missing else None
-                reply = remaining_hint or st.get('assessment_cue') or reply
+                reply = (dialogue.missing_reply(st, ch, s.transcript, missing[0]) if evidence and missing
+                         else dialogue.assessment_reply(st, ch, s.transcript, st.get('assessment_cue')))
             _say(s, out, 'character', ch['name'], reply)
             if choice and text not in s.actions.get(number, []) and not observed:
                 s.actions.setdefault(number, []).append(text)
@@ -323,10 +323,8 @@ def _complete_stage(s: Session, st: dict, text: str, out: list[dict]) -> None:
     out.extend(_go_next(s, st["next_if_correct"]))
 
 
-def _assessment_prompt(ch: dict) -> str:
-    if '존댓말' in ch.get('speech_style', ''):
-        return '지금 하실 행동을 말씀해 주시겠습니까?'
-    return '지금 네가 할 행동을 말해 줄래?'
+def _assessment_prompt(ch: dict, stage=None, history=()) -> str:
+    return dialogue.assessment_reply(stage or {}, ch, history)
 
 
 def partial_progress(s: Session, st: dict) -> tuple[list[str], dict]:
@@ -354,9 +352,9 @@ def _apply_partial(s: Session, st: dict, ch: dict, text: str, fresh: list[str], 
     out[-1]['outcome_image'] = scene.get('image') or st.get('image')
     out[-1]['scene_kind'] = 'partial'
     polite = '존댓말' in ch.get('speech_style', '')
-    fallback = '말씀하신 대로 했습니다. 이어서 무엇을 확인할까요?' if polite else '말한 대로 했어. 지금 상황에서 뭘 더 살펴볼까?'
+    fallback = '네, 그렇게 했습니다. 다음엔 어떻게 할까요?' if polite else '응, 그렇게 했어. 그다음은?'
     if assessment:
-        reply = missing[0].get('hint') or scene.get('cue') or st.get('assessment_cue') or _assessment_prompt(ch)
+        reply = dialogue.missing_reply(st, ch, s.transcript, missing[0])
     else:
         reply = missing[0].get('hint') or fallback
     _say(s, out, 'character', ch['name'], reply)

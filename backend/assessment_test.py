@@ -41,7 +41,7 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(set(rules.observe(fire, '엘리베이터는 위험해. 계단으로 가자')), {'stairs', 'stop_lift'})
 
     def test_missing_action_explanation_preserves_partial_evidence(self):
-        for text in ['계단으로 가자', '계단으로 가자', '아직 움직이지 마.']:
+        for text in ['나는 계단으로 내려갈게', '나는 계단으로 내려갈게', '아직 움직이지 마.']:
             harness.handle_message(self.s, text)
         self.assertEqual(self.s.stage_index, 2)
         self.assertEqual(self.s.turns_in_stage, 0)
@@ -69,18 +69,18 @@ class AssessmentTests(unittest.TestCase):
     def test_quake_queue_and_head_protection_work_in_both_orders(self):
         client = TestClient(app)
         for first, second, image, hint in [
-            ('줄을 지어 가자', '머리를 보호해', 'partial-queue-first.jpg', '어깨에 멘 이 가방'),
-            ('머리를 보호해', '차례를 지켜 가자', 'partial-head-first.jpg', '친구들이 차례를 기다리고'),
+            ('줄을 지어 가자', '머리를 보호해', 'partial-queue-first.jpg', '가방'),
+            ('머리를 보호해', '차례를 지켜 가자', 'partial-head-first.jpg', '앞에 애들'),
         ]:
             with self.subTest(first=first):
                 start = client.post('/sessions', json={'scenario_id': 'earthquake_school'}).json()
                 path = f"/sessions/{start['session_id']}"
                 initial = client.post(f'{path}/messages', json={'text': ANSWERS['earthquake_school'][0]}).json()
                 self.assertIn('가방은 의자에', initial['messages'][-1]['text'])
-                self.assertIn('한꺼번에 나오지', initial['messages'][-1]['text'])
+                self.assertIn('선생님이 잠깐 기다리', initial['messages'][-1]['text'])
                 unclear = client.post(f'{path}/messages', json={'text': '물을 마시자'}).json()
                 self.assertEqual(unclear['scenes'], [])
-                self.assertIn('문 위에서 가루가 또 떨어져', unclear['messages'][-1]['text'])
+                self.assertIn('가루 떨어진다', unclear['messages'][-1]['text'])
                 partial = client.post(f'{path}/messages', json={'text': first}).json()
                 self.assertEqual(partial['stage'], 2)
                 self.assertEqual(partial['action_scene']['image'], f'earthquake_school/{image}')
@@ -98,7 +98,8 @@ class AssessmentTests(unittest.TestCase):
             question = harness.handle_message(self.s, '엘리베이터 타도 돼?')
             judge.assert_not_called()
         self.assertEqual([m['role'] for m in question], ['user', 'character'])
-        self.assertIn('행동을 말해', question[-1]['text'])
+        self.assertTrue(question[-1]['text'])
+        self.assertNotIn('계단', question[-1]['text'])
         self.assertEqual(self.s.timeline, [])
         harness.handle_message(self.s, '몇 층이야? 엘리베이터 타지 말고 계단으로 가자')
         self.assertEqual((self.s.stage_index, self.s.risk), (3, 0))

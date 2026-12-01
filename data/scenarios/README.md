@@ -60,6 +60,8 @@
 
 ## 작성 후 확인
 
+복합 행동의 `rubric[].hint_variants`에는 같은 미충족 행동을 가리키는 자연스러운 단서 대사를 추가할 수 있다. 서버는 이미 확인한 행동은 유지하고, 해당 미충족 행동의 `hint`와 변형 문장 안에서 최근 대사를 피한다. 다른 행동의 단서로 바꾸거나 완료한 행동을 다시 요구하지 않는다. `backend/progression_test.py`는 세 시나리오 15단계의 일상 표현과 복합 행동의 양쪽 입력 순서·반복 입력을 검사한다.
+
 ```bash
 cd backend
 python play_test.py          # fire_office 기준 자동 플레이

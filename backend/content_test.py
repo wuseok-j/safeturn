@@ -80,8 +80,8 @@ class ContentTests(unittest.TestCase):
         client = TestClient(app)
         for sid, text, image, hint, rest in [
             ('earthquake_school', '책상 아래에 숨자', 'partial-shelter.jpg', '책상이 자꾸 밀려', '책상 다리를 잡을게'),
-            ('fire_office', '불이야!', 'partial-warn.jpg', '닫힌 문 너머까지는 소리가 닿지', '119에 신고할게요'),
-            ('elevator_apartment', '문 억지로 열지 마', 'partial-stop-door.jpg', '조작반에 종 모양', '인터폰을 눌러서 갇혔다고 알리자'),
+            ('fire_office', '불이야!', 'partial-warn.jpg', '문 닫힌 쪽은 못 들은', '119에 신고할게요'),
+            ('elevator_apartment', '문 억지로 열지 마', 'partial-stop-door.jpg', '종 모양 버튼', '인터폰을 눌러서 갇혔다고 알리자'),
         ]:
             with self.subTest(scenario=sid):
                 start = client.post('/sessions', json={'scenario_id': sid}).json()
